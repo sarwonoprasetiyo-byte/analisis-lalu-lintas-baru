@@ -10,15 +10,12 @@ import streamlit as st
 
 LABEL = "Interval pengamatan"
 DURATION = "Durasi (menit)"
-DIRECTION = "Arah kendaraan"
-DIRECTIONS = ["Utara", "Selatan", "Timur", "Barat"]
 VEHICLES = ["Sepeda Motor", "Kendaraan Ringan", "Kendaraan Berat"]
 TOTAL = "Total (kend)"
 FLOW = "Arus (kend/jam)"
 
 DEFAULT = pd.DataFrame({
-    LABEL: ["Interval 1", "Interval 1"],
-    DIRECTION: ["Utara", "Selatan"],
+    LABEL: ["Interval 1"],
     DURATION: [60],
     VEHICLES[0]: [204],
     VEHICLES[1]: [82],
@@ -35,14 +32,13 @@ def read_csv_upload(uploaded_file):
         # Pemetaan nama kolom alternatif
         aliases = {
             "interval": LABEL, "waktu": LABEL, "interval / waktu": LABEL,
-            "arah": DIRECTION, "arah kendaraan": DIRECTION, "direction": DIRECTION,
             "durasi": DURATION, "durasi menit": DURATION,
             "sepeda_motor": VEHICLES[0], "sepeda motor": VEHICLES[0], "motor": VEHICLES[0],
             "kendaraan_ringan": VEHICLES[1], "kendaraan ringan": VEHICLES[1], "ringan": VEHICLES[1],
             "kendaraan_berat": VEHICLES[2], "kendaraan berat": VEHICLES[2], "berat": VEHICLES[2],
         }
         df = df.rename(columns={c: aliases.get(c.strip().lower(), c) for c in df.columns})
-        required = [LABEL, DIRECTION, DURATION, *VEHICLES]
+        required = [LABEL, DURATION, *VEHICLES]
         missing = [c for c in required if c not in df.columns]
         if missing:
             raise ValueError(
@@ -56,13 +52,10 @@ def read_csv_upload(uploaded_file):
 def analyze(raw):
     if raw.empty:
         raise ValueError("Tambahkan minimal satu interval pengamatan.")
-    df = raw[[LABEL, DIRECTION, DURATION, *VEHICLES]].copy().reset_index(drop=True)
+    df = raw[[LABEL, DURATION, *VEHICLES]].copy().reset_index(drop=True)
     df[LABEL] = df[LABEL].fillna("").astype(str).str.strip()
-    df[DIRECTION] = df[DIRECTION].fillna("").astype(str).str.strip().str.title()
-    if (df[LABEL] == "").any():
-        raise ValueError("Nama interval wajib diisi.")
-    if (df[DIRECTION] == "").any():
-        raise ValueError("Arah kendaraan wajib diisi.")
+    if (df[LABEL] == "").any() or df[LABEL].duplicated().any():
+        raise ValueError("Nama interval wajib diisi dan tidak boleh sama.")
     for col in [DURATION, *VEHICLES]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
         if df[col].isna().any() or not df[col].map(lambda x: pd.notna(x) and abs(x) != float("inf")).all():
@@ -106,7 +99,7 @@ def main():
         uploaded = st.file_uploader(
             "Pilih file CSV dari komputer",
             type=["csv"],
-            help="CSV harus memiliki kolom: Interval pengamatan, Arah kendaraan, Durasi (menit), Sepeda Motor, Kendaraan Ringan, Kendaraan Berat."
+            help="CSV harus memiliki kolom: Interval pengamatan, Durasi (menit), Sepeda Motor, Kendaraan Ringan, Kendaraan Berat."
         )
         st.caption("CSV dengan pemisah koma atau titik koma didukung.")
 
@@ -125,7 +118,6 @@ def main():
             use_container_width=True,
             column_config={
                 LABEL: st.column_config.TextColumn("Interval / waktu", required=True),
-                DIRECTION: st.column_config.SelectboxColumn("Arah kendaraan", options=DIRECTIONS, required=True),
                 DURATION: st.column_config.NumberColumn("Durasi (menit)", min_value=0.01, step=1, required=True),
                 **{v: st.column_config.NumberColumn(v, min_value=0, step=1, required=True) for v in VEHICLES}
             }
@@ -144,11 +136,6 @@ def main():
     c.metric("Arus rata-rata", f"{result['avg']:,.2f} kend/jam")
     d.metric("Arus interval tertinggi", f"{result['peak']:,.2f} kend/jam")
     st.caption("Arus per jam dinormalisasi dari jumlah kendaraan dan durasi setiap interval.")
-    st.subheader("Rekapitulasi berdasarkan arah")
-    by_direction = df.groupby(DIRECTION).agg({**{v: "sum" for v in VEHICLES}, TOTAL: "sum"})
-    by_direction[FLOW] = df.groupby(DIRECTION)[FLOW].sum()
-    st.dataframe(by_direction, use_container_width=True)
-    st.metric("Arah dengan volume terbesar", str(by_direction[TOTAL].idxmax()) if len(by_direction) else "—")
 
     tab1, tab2, tab3 = st.tabs(["Dashboard", "Tabel hasil", "Unduh CSV"])
     with tab1:
@@ -164,7 +151,7 @@ def main():
                 st.plotly_chart(fig, use_container_width=True)
             else:
                 st.info("Belum ada kendaraan tercatat.")
-        fig = px.line(df, x=LABEL, y=FLOW, color=DIRECTION, markers=True, title="Arus lalu lintas per interval dan arah")
+        fig = px.line(df, x=LABEL, y=FLOW, markers=True, title="Arus lalu lintas per interval")
         st.plotly_chart(fig, use_container_width=True)
         if result["total"]:
             st.success(
