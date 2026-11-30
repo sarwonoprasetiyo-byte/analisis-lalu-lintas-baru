@@ -94,3 +94,84 @@ def main():
         location = st.text_input("Lokasi / ruas jalan")
         survey_date = st.date_input("Tanggal survei", value=date.today())
         surveyor = st.text_input("Nama surveyor / kelompok")
+        st.divider()
+        st.subheader("📂 Masukkan data CSV")
+        uploaded = st.file_uploader(
+            "Pilih file CSV dari komputer",
+            type=["csv"],
+            help="CSV harus memiliki kolom: Interval pengamatan, Durasi (menit), Sepeda Motor, Kendaraan Ringan, Kendaraan Berat."
+        )
+        st.caption("CSV dengan pemisah koma atau titik koma didukung.")
+
+    raw = None
+    if uploaded is not None:
+        try:
+            raw = read_csv_upload(uploaded)
+            st.success(f"File {uploaded.name} berhasil dibaca ({len(raw)} baris).")
+        except ValueError as exc:
+            st.error(str(exc))
+            st.stop()
+    else:
+        st.info("Unggah CSV di panel kiri, atau masukkan data secara manual di tabel berikut.")
+        raw = st.data_editor(
+            DEFAULT.copy(), num_rows="dynamic", hide_index=True,
+            use_container_width=True,
+            column_config={
+                LABEL: st.column_config.TextColumn("Interval / waktu", required=True),
+                DURATION: st.column_config.NumberColumn("Durasi (menit)", min_value=0.01, step=1, required=True),
+                **{v: st.column_config.NumberColumn(v, min_value=0, step=1, required=True) for v in VEHICLES}
+            }
+        )
+
+    try:
+        df, comp, result = analyze(raw)
+    except ValueError as exc:
+        st.error(str(exc))
+        st.stop()
+
+    st.caption(f"{location or 'Lokasi belum diisi'} · {survey_date.strftime('%d/%m/%Y')} · {surveyor or 'Surveyor belum diisi'}")
+    a, b, c, d = st.columns(4)
+    a.metric("Total kendaraan", f"{result['total']:,}")
+    b.metric("Durasi pengamatan", f"{result['minutes']:,.2f} menit")
+    c.metric("Arus rata-rata", f"{result['avg']:,.2f} kend/jam")
+    d.metric("Arus interval tertinggi", f"{result['peak']:,.2f} kend/jam")
+    st.caption("Arus per jam dinormalisasi dari jumlah kendaraan dan durasi setiap interval.")
+
+    tab1, tab2, tab3 = st.tabs(["Dashboard", "Tabel hasil", "Unduh CSV"])
+    with tab1:
+        left, right = st.columns(2)
+        with left:
+            fig = px.bar(comp, x="Jenis Kendaraan", y="Jumlah (kend)", color="Jenis Kendaraan",
+                         title="Jumlah kendaraan berdasarkan jenis")
+            st.plotly_chart(fig, use_container_width=True)
+        with right:
+            if result["total"]:
+                fig = px.pie(comp, names="Jenis Kendaraan", values="Jumlah (kend)",
+                             title="Komposisi kendaraan", hole=0.55)
+                st.plotly_chart(fig, use_container_width=True)
+            else:
+                st.info("Belum ada kendaraan tercatat.")
+        fig = px.line(df, x=LABEL, y=FLOW, markers=True, title="Arus lalu lintas per interval")
+        st.plotly_chart(fig, use_container_width=True)
+        if result["total"]:
+            st.success(
+                f"Arus interval tertinggi: {', '.join(result['peaks'])} "
+                f"({result['peak']:,.2f} kendaraan/jam)."
+            )
+    with tab2:
+        st.subheader("Data per interval")
+        st.dataframe(df, hide_index=True, use_container_width=True)
+        st.subheader("Komposisi kendaraan")
+        st.dataframe(comp, hide_index=True, use_container_width=True)
+    with tab3:
+        detail = df.copy()
+        detail.insert(0, "Lokasi", location)
+        detail.insert(1, "Tanggal", survey_date.isoformat())
+        detail.insert(2, "Surveyor", surveyor)
+        st.download_button("Unduh hasil perhitungan CSV", csv_bytes(detail),
+                           "hasil_volume_lalu_lintas.csv", "text/csv")
+        st.download_button("Unduh template CSV", csv_bytes(DEFAULT),
+                           "template_data_lalu_lintas.csv", "text/csv")
+
+if __name__ == "__main__":
+    main()
